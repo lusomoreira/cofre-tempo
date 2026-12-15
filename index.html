@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101827">
+  <meta name="description" content="Protótipo local de criptografia de mensagens do projeto Cofre do Tempo.">
+  <title>Cofre do Tempo — Criptografia de mensagens</title>
+  <style>
+    :root{color-scheme:dark;--bg:#0b1220;--panel:#121d2e;--text:#edf3fb;--muted:#a8b6c9;--line:#2b3b52;--accent:#55c2b5;--ok:#80d6a5;--err:#ff8585}
+    *{box-sizing:border-box}
+    body{margin:0;padding:24px 14px 40px;background:radial-gradient(circle at top,#17283c 0,var(--bg) 48%);color:var(--text);font:16px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}
+    main{width:min(740px,100%);margin:auto}
+    header{text-align:center;margin:10px 0 26px}
+    .logo{font-size:30px}
+    h1{margin:4px 0;font-size:clamp(26px,5vw,36px);letter-spacing:-.7px}
+    header p,.hint,.small{color:var(--muted)}
+    header p{margin:4px 0}
+    .notice{background:#172b35;border:1px solid #28515a;border-radius:12px;padding:13px;margin-bottom:16px;color:#c9e9e5;font-size:14px}
+    .card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px;margin:16px 0;box-shadow:0 14px 35px #0002}
+    h2{font-size:20px;margin:0 0 12px}
+    label{display:block;font-weight:650;margin:13px 0 6px}
+    textarea,input{width:100%;border:1px solid #3a4b63;border-radius:10px;background:#0b1524;color:var(--text);padding:12px;font:inherit;outline:none}
+    textarea{min-height:120px;resize:vertical}
+    input{min-height:46px}
+    textarea:focus,input:focus{border-color:var(--accent);box-shadow:0 0 0 3px #55c2b522}
+    .hint{font-size:13px;margin:5px 0}
+    .result{margin-top:12px}
+    .result textarea{font:13px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace}
+    .actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+    button{border:0;border-radius:10px;padding:11px 16px;min-height:44px;background:var(--accent);color:#06201e;font-weight:700;font-size:15px;cursor:pointer}
+    button.secondary{background:#26374d;color:var(--text);border:1px solid #40536d}
+    button:disabled{opacity:.55;cursor:wait}
+    .status{min-height:22px;margin-top:10px;font-size:14px}
+    .ok{color:var(--ok)}.error{color:var(--err)}
+    .small{text-align:center;font-size:12px;margin-top:22px}
+    @media(max-width:500px){.card{padding:15px}}
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="logo" aria-hidden="true">🔐</div>
+    <h1>Cofre do Tempo</h1>
+    <p>Laboratório de criptografia de mensagens</p>
+  </header>
+
+  <div class="notice">
+    <strong>Protótipo:</strong> a criptografia acontece no próprio navegador.
+    Esta página não envia mensagens a um servidor nem as salva automaticamente.
+  </div>
+
+  <section class="card">
+    <h2>1. Criptografar mensagem</h2>
+    <label for="plainText">Mensagem original</label>
+    <textarea id="plainText" placeholder="Digite a mensagem que deseja proteger..."></textarea>
+
+    <label for="encryptPassword">Senha de criptografia</label>
+    <input id="encryptPassword" type="password" autocomplete="new-password" placeholder="Crie uma senha forte">
+    <p class="hint">Use uma senha longa e exclusiva. Você precisará dela para recuperar a mensagem.</p>
+
+    <div class="actions">
+      <button id="encryptBtn" type="button">🔒 Criptografar</button>
+    </div>
+
+    <div class="result">
+      <label for="cipherText">Resultado criptografado</label>
+      <textarea id="cipherText" readonly placeholder="O texto criptografado aparecerá aqui..."></textarea>
+      <div class="actions">
+        <button id="copyCipherBtn" class="secondary" type="button">Copiar resultado</button>
+      </div>
+    </div>
+    <div id="encryptStatus" class="status" role="status" aria-live="polite"></div>
+  </section>
+
+  <section class="card">
+    <h2>2. Descriptografar mensagem</h2>
+    <label for="cipherInput">Conteúdo criptografado</label>
+    <textarea id="cipherInput" placeholder="Cole aqui o JSON criptografado..."></textarea>
+
+    <label for="decryptPassword">Senha utilizada na criptografia</label>
+    <input id="decryptPassword" type="password" autocomplete="current-password" placeholder="Digite a mesma senha">
+
+    <div class="actions">
+      <button id="decryptBtn" type="button">🔓 Descriptografar</button>
+    </div>
+
+    <div class="result">
+      <label for="decryptedText">Mensagem recuperada</label>
+      <textarea id="decryptedText" readonly placeholder="A mensagem original aparecerá aqui..."></textarea>
+      <div class="actions">
+        <button id="copyPlainBtn" class="secondary" type="button">Copiar mensagem</button>
+      </div>
+    </div>
+    <div id="decryptStatus" class="status" role="status" aria-live="polite"></div>
+  </section>
+
+  <p class="small">Protótipo experimental • AES-256-GCM • PBKDF2 / SHA-256 • A senha não é armazenada pela página.</p>
+</main>
+
+<script>
+(() => {
+  "use strict";
+
+  const ITERATIONS = 310000;
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  const $ = id => document.getElementById(id);
+
+  function setStatus(id, message, kind = "") {
+    const el = $(id);
+    el.textContent = message;
+    el.className = "status " + kind;
+  }
+
+  function bytesToBase64(bytes) {
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    }
+    return btoa(binary);
+  }
+
+  function base64ToBytes(value) {
+    const binary = atob(value);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  }
+
+  function ensureCryptoAvailable() {
+    if (!window.crypto || !window.crypto.subtle) {
+      throw new Error("A criptografia segura não está disponível. Acesse pelo endereço HTTPS do GitHub Pages ou por localhost, usando um navegador atualizado.");
+    }
+  }
+
+  async function deriveKey(password, salt, iterations, usage) {
+    const material = await crypto.subtle.importKey(
+      "raw", encoder.encode(password), "PBKDF2", false, ["deriveKey"]
+    );
+    return crypto.subtle.deriveKey(
+      { name: "PBKDF2", salt, iterations, hash: "SHA-256" },
+      material,
+      { name: "AES-GCM", length: 256 },
+      false,
+      [usage]
+    );
+  }
+
+  async function encryptMessage() {
+    const button = $("encryptBtn");
+    const message = $("plainText").value;
+    const password = $("encryptPassword").value;
+
+    setStatus("encryptStatus", "");
+    $("cipherText").value = "";
+
+    if (!message.trim()) {
+      setStatus("encryptStatus", "Digite uma mensagem antes de criptografar.", "error");
+      return;
+    }
+    if (password.length < 8) {
+      setStatus("encryptStatus", "Use uma senha com pelo menos 8 caracteres. Prefira uma frase-senha longa.", "error");
+      return;
+    }
+
+    button.disabled = true;
+    button.textContent = "Criptografando...";
+
+    try {
+      ensureCryptoAvailable();
+
+      const salt = crypto.getRandomValues(new Uint8Array(16));
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const key = await deriveKey(password, salt, ITERATIONS, "encrypt");
+
+      const encrypted = await crypto.subtle.encrypt(
+        { name: "AES-GCM", iv },
+        key,
+        encoder.encode(message)
+      );
+
+      const payload = {
+        version: 1,
+        algorithm: "AES-256-GCM",
+        kdf: "PBKDF2-SHA-256",
+        iterations: ITERATIONS,
+        salt: bytesToBase64(salt),
+        iv: bytesToBase64(iv),
+        ciphertext: bytesToBase64(new Uint8Array(encrypted))
+      };
+
+      const output = JSON.stringify(payload);
+      $("cipherText").value = output;
+      $("cipherInput").value = output;
+      setStatus("encryptStatus", "Mensagem criptografada. Guarde o resultado e a senha em locais seguros.", "ok");
+    } catch (error) {
+      setStatus("encryptStatus", error.message || "Não foi possível criptografar a mensagem.", "error");
+    } finally {
+      button.disabled = false;
+      button.textContent = "🔒 Criptografar";
+    }
+  }
+
+  async function decryptMessage() {
+    const button = $("decryptBtn");
+    const serialized = $("cipherInput").value.trim();
+    const password = $("decryptPassword").value;
+
+    setStatus("decryptStatus", "");
+    $("decryptedText").value = "";
+
+    if (!serialized || !password) {
+      setStatus("decryptStatus", "Informe o conteúdo criptografado e a senha.", "error");
+      return;
+    }
+
+    button.disabled = true;
+    button.textContent = "Descriptografando...";
+
+    try {
+      ensureCryptoAvailable();
+
+      const payload = JSON.parse(serialized);
+      if (
+        payload.version !== 1 ||
+        payload.algorithm !== "AES-256-GCM" ||
+        payload.kdf !== "PBKDF2-SHA-256" ||
+        !Number.isInteger(payload.iterations) ||
+        payload.iterations < 100000 ||
+        payload.iterations > 1000000
+      ) {
+        throw new Error("Formato ou parâmetros criptográficos não reconhecidos.");
+      }
+
+      const salt = base64ToBytes(payload.salt);
+      const iv = base64ToBytes(payload.iv);
+      const ciphertext = base64ToBytes(payload.ciphertext);
+
+      if (salt.length !== 16 || iv.length !== 12 || ciphertext.length < 16) {
+        throw new Error("O conteúdo criptografado está incompleto ou inválido.");
+      }
+
+      const key = await deriveKey(password, salt, payload.iterations, "decrypt");
+      const decrypted = await crypto.subtle.decrypt(
+        { name: "AES-GCM", iv },
+        key,
+        ciphertext
+      );
+
+      $("decryptedText").value = decoder.decode(decrypted);
+      setStatus("decryptStatus", "Mensagem descriptografada com sucesso.", "ok");
+    } catch (error) {
+      const message = error instanceof SyntaxError
+        ? "O conteúdo informado não está em um formato JSON válido."
+        : error.message === "Formato ou parâmetros criptográficos não reconhecidos." ||
+          error.message === "O conteúdo criptografado está incompleto ou inválido."
+          ? error.message
+          : "Não foi possível descriptografar. Confira a senha e se o conteúdo não foi alterado.";
+      setStatus("decryptStatus", message, "error");
+    } finally {
+      button.disabled = false;
+      button.textContent = "🔓 Descriptografar";
+    }
+  }
+
+  async function copyText(fieldId, statusId, successMessage) {
+    const value = $(fieldId).value;
+    if (!value) {
+      setStatus(statusId, "Não há conteúdo para copiar.", "error");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(value);
+      setStatus(statusId, successMessage, "ok");
+    } catch {
+      $(fieldId).focus();
+      $(fieldId).select();
+      setStatus(statusId, "A cópia automática não está disponível. O texto foi selecionado para cópia manual.");
+    }
+  }
+
+  $("encryptBtn").addEventListener("click", encryptMessage);
+  $("decryptBtn").addEventListener("click", decryptMessage);
+  $("copyCipherBtn").addEventListener("click", () =>
+    copyText("cipherText", "encryptStatus", "Conteúdo criptografado copiado.")
+  );
+  $("copyPlainBtn").addEventListener("click", () =>
+    copyText("decryptedText", "decryptStatus", "Mensagem copiada.")
+  );
+})();
+</script>
+</body>
+</html>
